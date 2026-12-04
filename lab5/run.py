@@ -146,11 +146,23 @@ DEFAULT_PROMPT = (
 def generate(model, tokenizer, prompt, device, processor=None):
     torch.manual_seed(SEED)
 
-    input_ids = tokenizer.apply_chat_template(
+    encoded = tokenizer.apply_chat_template(
         [{"role": "user", "content": prompt}],
         add_generation_prompt=True,
         return_tensors="pt",
-    ).to(device)
+    )
+
+    # Универсальная распаковка: работает и с Tensor, и с BatchEncoding
+    if hasattr(encoded, "input_ids"):
+        input_ids = encoded.input_ids.to(device)
+        attention_mask = getattr(encoded, "attention_mask", None)
+        if attention_mask is not None:
+            attention_mask = attention_mask.to(device)
+        else:
+            attention_mask = torch.ones_like(input_ids)
+    else:
+        input_ids = encoded.to(device)
+        attention_mask = torch.ones_like(input_ids)
 
     kwargs = dict(
         max_new_tokens=MAX_NEW_TOKENS,
@@ -159,14 +171,14 @@ def generate(model, tokenizer, prompt, device, processor=None):
         top_p=0.9,
         repetition_penalty=1.05,
         pad_token_id=tokenizer.eos_token_id,
-        attention_mask=torch.ones_like(input_ids),
+        attention_mask=attention_mask,
     )
     if processor is not None:
         processor.reset()
         kwargs["logits_processor"] = LogitsProcessorList([processor])
 
     with torch.inference_mode():
-        output = model.generate(input_ids, **kwargs)
+        output = model.generate(input_ids=input_ids, **kwargs)
 
     return tokenizer.decode(
         output[0, input_ids.shape[1]:], skip_special_tokens=True
